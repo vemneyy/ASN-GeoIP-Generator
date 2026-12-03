@@ -1,11 +1,11 @@
 # ASN GeoIP Generator
 
-This project automatically generates an `asn.dat` file every 72 hours containing **Autonomous System Numbers (ASN)**, plus **per-country ASN groups**, for use in various proxy and VPN applications.
+This project automatically generates an `asn.dat` file every 72 hours containing **Autonomous System Numbers (ASN)**, plus **per-country ASN groups** and **per-country registration groups** (`ORGS-RU`, `ORGS-BY`, `ORGS-KZ`), for use in various proxy and VPN applications.
 
 ## Data Source
 
 - [P3TERX/GeoLite.mmdb](https://github.com/P3TERX/GeoLite.mmdb) - GeoLite2 ASN MMDB database (based on MaxMind GeoLite2) — provides ASN → IP networks.
-- [NRO delegated statistics](https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats) - the combined RIR (ARIN/RIPE/APNIC/LACNIC/AFRINIC) registry that maps every allocated/assigned ASN to the country it is registered/delegated to. This is required because the GeoLite2-ASN database itself carries **no** country information.
+- [NRO delegated statistics](https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats) - the combined RIR (ARIN/RIPE/APNIC/LACNIC/AFRINIC) registry that maps every allocated/assigned ASN **and IPv4/IPv6 block** to the country it is registered/delegated to. This is required because the GeoLite2-ASN database itself carries **no** country information.
 
 ## Output Formats
 
@@ -13,6 +13,7 @@ This project automatically generates an `asn.dat` file every 72 hours containing
 - `asn-text.zip` - A ZIP archive containing plain text files with IP subnets listed on each line:
     - per-ASN files: `as1.txt`, `as13335.txt`, …
     - per-country files: `as-ru.txt`, `as-us.txt`, …
+    - registration files: `orgs-ru.txt`, `orgs-by.txt`, `orgs-kz.txt`
 
 ## Using AS Numbers
 
@@ -36,6 +37,20 @@ asn.dat:AS-DE
 
 > Note: a handful of non-country region codes used by the registries may also appear — `AS-EU` (RIPE multi-country) and `AS-AP` (APNIC region). Codes marked unknown (`ZZ`) are skipped.
 
+## Using Registration Groups (ORGS-XX)
+
+`ORGS-XX` contains every IPv4/IPv6 block that a Regional Internet Registry has **allocated/assigned to an organisation registered in that country**, taken directly from the NRO delegated statistics (all five RIRs). Unlike `AS-XX`, it does not depend on which ASN announces the network. Overlapping and adjacent blocks are merged; IPv4 ranges whose size is not a power of two are split into the minimal set of CIDRs.
+
+```
+asn.dat:ORGS-RU
+asn.dat:ORGS-BY
+asn.dat:ORGS-KZ
+```
+
+> Note: the country code is the one in the registration data, not the physical location. A network registered to RU may be used abroad and vice versa. Only blocks issued by the registry itself are included; smaller sub-assignments made by LIRs to their customers are not listed separately (they are covered by the parent block).
+
+The list of countries is set by `orgCountries` in `main.go`.
+
 **V2Ray/Xray Configuration Example:**
 
 ```json
@@ -48,7 +63,8 @@ asn.dat:AS-DE
         "ip": [
           "ext:asn.dat:AS13238",
           "ext:asn.dat:AS44534",
-          "ext:asn.dat:AS-RU"
+          "ext:asn.dat:AS-RU",
+          "ext:asn.dat:ORGS-RU"
         ]
       }
     ]
@@ -78,6 +94,9 @@ asn.dat:AS-DE
 | AS-US | All ASNs registered to the United States |
 | AS-DE | All ASNs registered to Germany |
 | AS-CN | All ASNs registered to China |
+| ORGS-RU | All IP blocks registered to organisations in Russia |
+| ORGS-BY | All IP blocks registered to organisations in Belarus |
+| ORGS-KZ | All IP blocks registered to organisations in Kazakhstan |
 
 ## Download
 
@@ -105,4 +124,4 @@ go build -o asn-generator ./
 - [P3TERX/GeoLite.mmdb](https://github.com/P3TERX/GeoLite.mmdb) - ASN database source
 - [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip) - Database format reference
 - [MaxMind GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) - Original ASN database provider
-- [NRO / RIR delegated statistics](https://www.nro.net/about/rirs/statistics/) - ASN → country mapping
+- [NRO / RIR delegated statistics](https://www.nro.net/about/rirs/statistics/) - ASN / IP block → country mapping

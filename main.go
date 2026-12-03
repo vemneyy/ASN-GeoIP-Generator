@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -29,6 +30,23 @@ var httpClient = &http.Client{
 const asnMMDBURL = "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-ASN.mmdb"
 const nroStatsURL = "https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats"
 
+// orgCountries lists the countries for which ORGS-XX tags are built: every
+// IPv4/IPv6 block that a Regional Internet Registry has allocated/assigned to
+// an organisation registered in that country, regardless of the ASN that
+// announces it.
+var orgCountries = []string{"RU", "BY", "KZ"}
+
+// ipRange is an inclusive range of addresses of a single family.
+type ipRange struct {
+	start, end *big.Int
+	bits       int // 32 for IPv4, 128 for IPv6
+}
+
+type nroStats struct {
+	asnCountry map[uint32]string
+	orgRanges  map[string][]ipRange // keyed by country code
+}
+
 type ASNRecord struct {
 	AutonomousSystemNumber uint `maxminddb:"autonomous_system_number"`
 }
@@ -47,17 +65,27 @@ func main() {
 	}
 	fmt.Printf("  ASN groups extracted: %d\n", len(asnData))
 
-	fmt.Println("\nDownloading ASN-to-country mapping from NRO...")
-	asnCountry, err := downloadASNCountryMap()
+	fmt.Println("\nDownloading registry delegation stats from NRO...")
+	stats, err := downloadNROStats()
 	if err != nil {
-		fmt.Printf("  WARNING: could not build ASN-to-country map: %v\n", err)
-		fmt.Println("  Country tags (AS-XX) are SKIPPED for this build.")
+		fmt.Printf("  WARNING: could not parse NRO delegated stats: %v\n", err)
+		fmt.Println("  Country tags (AS-XX) and registration tags (ORGS-XX) are SKIPPED for this build.")
 	} else {
-		fmt.Printf("  ASN-to-country entries: %d\n", len(asnCountry))
-		countryData := buildCountryData(asnData, asnCountry)
+		fmt.Printf("  ASN-to-country entries: %d\n", len(stats.asnCountry))
+		countryData := buildCountryData(asnData, stats.asnCountry)
 		fmt.Printf("  Country groups built: %d\n", len(countryData))
 		for code, cidrs := range countryData {
 			asnData[code] = cidrs
+		}
+
+		for _, cc := range orgCountries {
+			cidrs := rangesToCIDRs(stats.orgRanges[cc])
+			if len(cidrs) == 0 {
+				fmt.Printf("  WARNING: no registered IP blocks found for %s\n", cc)
+				continue
+			}
+			asnData["ORGS-"+cc] = cidrs
+			fmt.Printf("  Created ORGS-%s (%d CIDR blocks)\n", cc, len(cidrs))
 		}
 	}
 
@@ -212,7 +240,7 @@ func downloadAndParseMMDB() (map[string][]*geoip.CIDR, error) {
 	return asnData, nil
 }
 
-func downloadASNCountryMap() (map[uint32]string, error) {
+func downloadNROStats() (*nroStats, error) {
 	fmt.Printf("  Downloading %s...\n", nroStatsURL)
 
 	resp, err := httpClient.Get(nroStatsURL)
@@ -225,7 +253,15 @@ func downloadASNCountryMap() (map[uint32]string, error) {
 		return nil, fmt.Errorf("failed to download %s: status %d", nroStatsURL, resp.StatusCode)
 	}
 
-	result := make(map[uint32]string)
+	wantOrg := make(map[string]bool, len(orgCountries))
+	for _, cc := range orgCountries {
+		wantOrg[cc] = true
+	}
+
+	stats := &nroStats{
+		asnCountry: make(map[uint32]string),
+		orgRanges:  make(map[string][]ipRange),
+	}
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
@@ -236,12 +272,9 @@ func downloadASNCountryMap() (map[uint32]string, error) {
 			continue
 		}
 
+		// registry|cc|type|start|value|date|status[|opaque-id|...]
 		fields := strings.Split(line, "|")
 		if len(fields) < 7 {
-			continue
-		}
-
-		if fields[2] != "asn" {
 			continue
 		}
 
@@ -255,22 +288,35 @@ func downloadASNCountryMap() (map[uint32]string, error) {
 			continue
 		}
 
-		start, err := strconv.ParseUint(fields[3], 10, 32)
-		if err != nil {
-			continue
-		}
-
-		count, err := strconv.ParseUint(fields[4], 10, 64)
-		if err != nil || count == 0 {
-			continue
-		}
-
-		for i := uint64(0); i < count; i++ {
-			asn := start + i
-			if asn > math.MaxUint32 {
-				break
+		switch fields[2] {
+		case "asn":
+			start, err := strconv.ParseUint(fields[3], 10, 32)
+			if err != nil {
+				continue
 			}
-			result[uint32(asn)] = cc
+
+			count, err := strconv.ParseUint(fields[4], 10, 64)
+			if err != nil || count == 0 {
+				continue
+			}
+
+			for i := uint64(0); i < count; i++ {
+				asn := start + i
+				if asn > math.MaxUint32 {
+					break
+				}
+				stats.asnCountry[uint32(asn)] = cc
+			}
+
+		case "ipv4", "ipv6":
+			if !wantOrg[cc] {
+				continue
+			}
+			r, ok := parseDelegatedRange(fields[2], fields[3], fields[4])
+			if !ok {
+				continue
+			}
+			stats.orgRanges[cc] = append(stats.orgRanges[cc], r)
 		}
 	}
 
@@ -278,11 +324,129 @@ func downloadASNCountryMap() (map[uint32]string, error) {
 		return nil, fmt.Errorf("error reading NRO stats: %w", err)
 	}
 
-	if len(result) == 0 {
+	if len(stats.asnCountry) == 0 {
 		return nil, fmt.Errorf("parsed 0 ASN-to-country records (unexpected format?)")
 	}
 
-	return result, nil
+	return stats, nil
+}
+
+// parseDelegatedRange converts a delegated-stats record into an address range.
+// For IPv4 the value is the number of addresses (not always a power of two);
+// for IPv6 it is the prefix length.
+func parseDelegatedRange(family, startStr, value string) (ipRange, bool) {
+	ip := net.ParseIP(startStr)
+	if ip == nil {
+		return ipRange{}, false
+	}
+
+	if family == "ipv4" {
+		v4 := ip.To4()
+		if v4 == nil {
+			return ipRange{}, false
+		}
+		count, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || count == 0 {
+			return ipRange{}, false
+		}
+		start := new(big.Int).SetBytes(v4)
+		end := new(big.Int).Add(start, new(big.Int).SetUint64(count-1))
+		if end.BitLen() > 32 {
+			return ipRange{}, false
+		}
+		return ipRange{start: start, end: end, bits: 32}, true
+	}
+
+	v6 := ip.To16()
+	if v6 == nil || ip.To4() != nil {
+		return ipRange{}, false
+	}
+	prefix, err := strconv.Atoi(value)
+	if err != nil || prefix < 0 || prefix > 128 {
+		return ipRange{}, false
+	}
+	start := new(big.Int).SetBytes(v6)
+	hostBits := uint(128 - prefix)
+	// align the start to the prefix boundary
+	start.Rsh(start, hostBits).Lsh(start, hostBits)
+	size := new(big.Int).Lsh(big.NewInt(1), hostBits)
+	end := new(big.Int).Add(start, size)
+	end.Sub(end, big.NewInt(1))
+	return ipRange{start: start, end: end, bits: 128}, true
+}
+
+// rangesToCIDRs merges overlapping/adjacent ranges and splits the result into
+// the minimal set of CIDR blocks (IPv4 first, then IPv6).
+func rangesToCIDRs(ranges []ipRange) []*geoip.CIDR {
+	var result []*geoip.CIDR
+
+	for _, bits := range []int{32, 128} {
+		var fam []ipRange
+		for _, r := range ranges {
+			if r.bits == bits {
+				fam = append(fam, r)
+			}
+		}
+		if len(fam) == 0 {
+			continue
+		}
+
+		sort.Slice(fam, func(i, j int) bool {
+			return fam[i].start.Cmp(fam[j].start) < 0
+		})
+
+		one := big.NewInt(1)
+		merged := []ipRange{{start: new(big.Int).Set(fam[0].start), end: new(big.Int).Set(fam[0].end), bits: bits}}
+		for _, r := range fam[1:] {
+			last := &merged[len(merged)-1]
+			next := new(big.Int).Add(last.end, one)
+			if r.start.Cmp(next) <= 0 {
+				if r.end.Cmp(last.end) > 0 {
+					last.end.Set(r.end)
+				}
+				continue
+			}
+			merged = append(merged, ipRange{start: new(big.Int).Set(r.start), end: new(big.Int).Set(r.end), bits: bits})
+		}
+
+		for _, r := range merged {
+			result = append(result, rangeToCIDRs(r)...)
+		}
+	}
+
+	return result
+}
+
+func rangeToCIDRs(r ipRange) []*geoip.CIDR {
+	var out []*geoip.CIDR
+	byteLen := r.bits / 8
+	one := big.NewInt(1)
+	cur := new(big.Int).Set(r.start)
+
+	for cur.Cmp(r.end) <= 0 {
+		// largest block aligned at cur
+		hostBits := r.bits
+		if cur.Sign() != 0 {
+			hostBits = int(cur.TrailingZeroBits())
+		}
+		// shrink until it fits inside the range
+		for hostBits > 0 {
+			blockEnd := new(big.Int).Lsh(one, uint(hostBits))
+			blockEnd.Add(blockEnd, cur).Sub(blockEnd, one)
+			if blockEnd.Cmp(r.end) <= 0 {
+				break
+			}
+			hostBits--
+		}
+
+		ip := make([]byte, byteLen)
+		cur.FillBytes(ip)
+		out = append(out, &geoip.CIDR{Ip: ip, Prefix: uint32(r.bits - hostBits)})
+
+		cur.Add(cur, new(big.Int).Lsh(one, uint(hostBits)))
+	}
+
+	return out
 }
 
 func isCountryCode(s string) bool {
