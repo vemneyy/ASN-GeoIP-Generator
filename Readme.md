@@ -1,6 +1,6 @@
 # ASN GeoIP Generator
 
-This project automatically generates an `asn.dat` file every 72 hours containing **Autonomous System Numbers (ASN)**, plus **per-country ASN groups** and **per-country registration groups** (`ORGS-RU`, `ORGS-BY`, `ORGS-KZ`), for use in various proxy and VPN applications.
+This project automatically generates an `asn.dat` file every 72 hours containing **Autonomous System Numbers (ASN)**, plus **per-country ASN groups** and **per-country registration groups** (`ORGS-XX`), for use in various proxy and VPN applications.
 
 ## Data Source
 
@@ -13,7 +13,7 @@ This project automatically generates an `asn.dat` file every 72 hours containing
 - `asn-text.zip` - A ZIP archive containing plain text files with IP subnets listed on each line:
     - per-ASN files: `as1.txt`, `as13335.txt`, …
     - per-country files: `as-ru.txt`, `as-us.txt`, …
-    - registration files: `orgs-ru.txt`, `orgs-by.txt`, `orgs-kz.txt`
+    - registration files, for example: `orgs-ru.txt`, `orgs-by.txt`, `orgs-kz.txt`
 
 ## Using AS Numbers
 
@@ -49,7 +49,9 @@ asn.dat:ORGS-KZ
 
 > Note: the country code is the one in the registration data, not the physical location. A network registered to RU may be used abroad and vice versa. Only blocks issued by the registry itself are included; smaller sub-assignments made by LIRs to their customers are not listed separately (they are covered by the parent block).
 
-The list of countries is set by `orgCountries` in `main.go`.
+The generator creates an ORGS group for every two-letter country or region code with eligible IP blocks in NRO, except unknown code `ZZ`. Regional groups such as `ORGS-EU` and `ORGS-AP` contain only blocks recorded under that exact code. They do not combine national groups.
+
+The generator makes up to five attempts to load NRO data, waiting 10, 20, 40 and 80 seconds between attempts. Both AS and ORGS groups must be nonempty for RU, BY and KZ. If validation or download still fails, the build exits before publication.
 
 **V2Ray/Xray Configuration Example:**
 

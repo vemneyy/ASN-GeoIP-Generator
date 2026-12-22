@@ -30,12 +30,6 @@ var httpClient = &http.Client{
 const asnMMDBURL = "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-ASN.mmdb"
 const nroStatsURL = "https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats"
 
-// orgCountries lists the countries for which ORGS-XX tags are built: every
-// IPv4/IPv6 block that a Regional Internet Registry has allocated/assigned to
-// an organisation registered in that country, regardless of the ASN that
-// announces it.
-var orgCountries = []string{"RU", "BY", "KZ"}
-
 // ipRange is an inclusive range of addresses of a single family.
 type ipRange struct {
 	start, end *big.Int
@@ -66,27 +60,13 @@ func main() {
 	fmt.Printf("  ASN groups extracted: %d\n", len(asnData))
 
 	fmt.Println("\nDownloading registry delegation stats from NRO...")
-	stats, err := downloadNROStats()
+	groups, err := registryGroups(asnData, nroStatsURL, time.Sleep)
 	if err != nil {
-		fmt.Printf("  WARNING: could not parse NRO delegated stats: %v\n", err)
-		fmt.Println("  Country tags (AS-XX) and registration tags (ORGS-XX) are SKIPPED for this build.")
-	} else {
-		fmt.Printf("  ASN-to-country entries: %d\n", len(stats.asnCountry))
-		countryData := buildCountryData(asnData, stats.asnCountry)
-		fmt.Printf("  Country groups built: %d\n", len(countryData))
-		for code, cidrs := range countryData {
-			asnData[code] = cidrs
-		}
-
-		for _, cc := range orgCountries {
-			cidrs := rangesToCIDRs(stats.orgRanges[cc])
-			if len(cidrs) == 0 {
-				fmt.Printf("  WARNING: no registered IP blocks found for %s\n", cc)
-				continue
-			}
-			asnData["ORGS-"+cc] = cidrs
-			fmt.Printf("  Created ORGS-%s (%d CIDR blocks)\n", cc, len(cidrs))
-		}
+		fmt.Printf("Registry groups unavailable: %v\n", err)
+		os.Exit(1)
+	}
+	for tag, cidrs := range groups {
+		asnData[tag] = cidrs
 	}
 
 	fmt.Println("\nApplying custom aliases from aliases.json...")
@@ -124,16 +104,16 @@ func sortCIDRs(cidrs []*geoip.CIDR) {
 	sort.Slice(cidrs, func(i, j int) bool {
 		lenI := len(cidrs[i].Ip)
 		lenJ := len(cidrs[j].Ip)
-		
+
 		if lenI != lenJ {
 			return lenI < lenJ
 		}
-		
+
 		cmp := bytes.Compare(cidrs[i].Ip, cidrs[j].Ip)
 		if cmp != 0 {
 			return cmp < 0
 		}
-		
+
 		return cidrs[i].Prefix < cidrs[j].Prefix
 	})
 }
@@ -240,22 +220,58 @@ func downloadAndParseMMDB() (map[string][]*geoip.CIDR, error) {
 	return asnData, nil
 }
 
-func downloadNROStats() (*nroStats, error) {
-	fmt.Printf("  Downloading %s...\n", nroStatsURL)
+// Retry the entire registry step so an incomplete response cannot leak into the next attempt.
+func registryGroups(asns map[string][]*geoip.CIDR, url string, sleep func(time.Duration)) (map[string][]*geoip.CIDR, error) {
+	const attempts = 5
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		var groups map[string][]*geoip.CIDR
+		groups, err = loadGroups(asns, url)
+		if err == nil {
+			return groups, nil
+		}
+		fmt.Printf("NRO attempt %d/%d failed: %v\n", attempt, attempts, err)
+		if attempt < attempts {
+			delay := 10 * time.Second << (attempt - 1)
+			fmt.Printf("Retrying in %s\n", delay)
+			sleep(delay)
+		}
+	}
+	return nil, fmt.Errorf("after %d attempts: %w", attempts, err)
+}
 
-	resp, err := httpClient.Get(nroStatsURL)
+func loadGroups(asns map[string][]*geoip.CIDR, url string) (map[string][]*geoip.CIDR, error) {
+	stats, err := downloadNROStats(url)
 	if err != nil {
-		return nil, fmt.Errorf("failed to download %s: %w", nroStatsURL, err)
+		return nil, err
+	}
+	groups := buildCountryData(asns, stats.asnCountry)
+	countries := len(groups)
+	for cc, ranges := range stats.orgRanges {
+		groups["ORGS-"+cc] = rangesToCIDRs(ranges)
+	}
+	// Preserve coverage for the three countries supported by earlier releases.
+	for _, cc := range []string{"RU", "BY", "KZ"} {
+		for _, prefix := range []string{"AS-", "ORGS-"} {
+			if len(groups[prefix+cc]) == 0 {
+				return nil, fmt.Errorf("missing or empty required tag %s%s", prefix, cc)
+			}
+		}
+	}
+	fmt.Printf("Built %d AS groups and %d ORGS groups\n", countries, len(stats.orgRanges))
+	return groups, nil
+}
+
+func downloadNROStats(url string) (*nroStats, error) {
+	fmt.Printf("  Downloading %s...\n", url)
+	resp, err := httpClient.Get(url)
+	if err != nil {
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("failed to download %s: status %d", nroStatsURL, resp.StatusCode)
-	}
-
-	wantOrg := make(map[string]bool, len(orgCountries))
-	for _, cc := range orgCountries {
-		wantOrg[cc] = true
+		return nil, fmt.Errorf("failed to download %s: status %d", url, resp.StatusCode)
 	}
 
 	stats := &nroStats{
@@ -309,9 +325,6 @@ func downloadNROStats() (*nroStats, error) {
 			}
 
 		case "ipv4", "ipv6":
-			if !wantOrg[cc] {
-				continue
-			}
 			r, ok := parseDelegatedRange(fields[2], fields[3], fields[4])
 			if !ok {
 				continue
