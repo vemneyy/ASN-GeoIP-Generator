@@ -15,6 +15,15 @@ The generator builds IPv4 and IPv6 routing groups for Xray and V2Ray from RIPE R
     - per-country files: `as-ru.txt`, `as-us.txt`, …
     - registration files, for example: `orgs-ru.txt`, `orgs-by.txt`, `orgs-kz.txt`
 
+## Provider aliases
+
+- `AS-CLOUDFLARE` combines Cloudflare networks, including Spectrum.
+- `AS-GOOGLE` includes Google Cloud, YouTube and Google Fiber.
+- `AS-AWS` combines selected AWS origins and the entire CloudFront group.
+- `AS-CLOUDFRONT` includes only the IPv4 and IPv6 ranges AWS labels `CLOUDFRONT` or `CLOUDFRONT_ORIGIN_FACING`.
+
+The ASN lists in [aliases.json](aliases.json) are curated from [RIPE AS names](https://ftp.ripe.net/ripe/asnames/asn.txt). Provider networks can host third-party services. For CloudFront, the special entry `AWS:CLOUDFRONT` fetches the [AWS IP ranges](https://ip-ranges.amazonaws.com/ip-ranges.json) once per build with up to five attempts. Missing either address family or exhausting retries stops publication.
+
 ## Using AS Numbers
 
 Route traffic to IP addresses belonging to specific autonomous systems by their AS numbers:

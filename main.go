@@ -69,8 +69,12 @@ func main() {
 	aliases, err := loadAliases("aliases.json")
 	if err != nil {
 		fmt.Printf("  Error loading aliases.json: %v\n", err)
+		os.Exit(1)
 	} else if len(aliases) > 0 {
-		applyAliases(asnData, aliases)
+		if err := applyAliases(asnData, aliases); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
 	} else {
 		fmt.Println("  No aliases.json found or file is empty, skipping.")
 	}
@@ -130,12 +134,24 @@ func loadAliases(filename string) (map[string][]string, error) {
 	return aliases, nil
 }
 
-func applyAliases(asnData map[string][]*geoip.CIDR, aliases map[string][]string) {
+func applyAliases(asnData map[string][]*geoip.CIDR, aliases map[string][]string) error {
+	var cloudfront []*geoip.CIDR
 	for aliasName, asns := range aliases {
 		var combined []*geoip.CIDR
 
 		for _, asn := range asns {
 			asnKey := strings.ToUpper(strings.TrimSpace(asn))
+			if asnKey == "AWS:CLOUDFRONT" {
+				if cloudfront == nil {
+					var err error
+					cloudfront, err = retrySource("AWS CloudFront", time.Sleep, downloadCloudFront)
+					if err != nil {
+						return err
+					}
+				}
+				combined = append(combined, cloudfront...)
+				continue
+			}
 			if !strings.HasPrefix(asnKey, "AS") {
 				asnKey = "AS" + asnKey
 			}
@@ -149,9 +165,10 @@ func applyAliases(asnData map[string][]*geoip.CIDR, aliases map[string][]string)
 
 		if len(combined) > 0 {
 			asnData[aliasName] = union(combined)
-			fmt.Printf("  Created alias: '%s' (merged %d ASNs, %d CIDR blocks)\n", aliasName, len(asns), len(combined))
+			fmt.Printf("  Created alias: '%s' (%d sources, %d CIDR blocks)\n", aliasName, len(asns), len(asnData[aliasName]))
 		}
 	}
+	return nil
 }
 
 // Retry the entire registry step so an incomplete response cannot leak into the next attempt.

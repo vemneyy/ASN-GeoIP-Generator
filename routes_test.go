@@ -74,3 +74,16 @@ func TestUnionAndPrivate(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudFrontServiceFilter(t *testing.T) {
+	feed := `{"prefixes":[{"service":"CLOUDFRONT","ip_prefix":"192.0.2.0/24"},{"service":"EC2","ip_prefix":"198.51.100.0/24"}],"ipv6_prefixes":[{"service":"CLOUDFRONT_ORIGIN_FACING","ipv6_prefix":"2001:db8::/32"}]}`
+	ranges, err := parseCloudFront(strings.NewReader(feed))
+	if err != nil || len(ranges) != 2 || matches(ranges, "192.0.2.1") != 1 || matches(ranges, "2001:db8::1") != 1 || matches(ranges, "198.51.100.1") != 0 {
+		t.Fatalf("unexpected ranges %v, error %v", ranges, err)
+	}
+	for _, bad := range []string{"{}", strings.Replace(feed, "192.0.2.0/24", "0.0.0.0/0", 1), strings.Replace(feed, "ipv6_prefixes", "missing", 1)} {
+		if _, err := parseCloudFront(strings.NewReader(bad)); err == nil {
+			t.Fatal("accepted invalid feed")
+		}
+	}
+}
