@@ -1,11 +1,11 @@
 # ASN GeoIP Generator
 
-This project automatically generates an `asn.dat` file every 72 hours containing **Autonomous System Numbers (ASN)**, plus **per-country ASN groups** and **per-country registration groups** (`ORGS-XX`), for use in various proxy and VPN applications.
+The generator builds IPv4 and IPv6 routing groups for Xray and V2Ray from RIPE RIS and NRO.
 
 ## Data Source
 
-- [P3TERX/GeoLite.mmdb](https://github.com/P3TERX/GeoLite.mmdb) - GeoLite2 ASN MMDB database (based on MaxMind GeoLite2) — provides ASN → IP networks.
-- [NRO delegated statistics](https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats) - the combined RIR (ARIN/RIPE/APNIC/LACNIC/AFRINIC) registry that maps every allocated/assigned ASN **and IPv4/IPv6 block** to the country it is registered/delegated to. This is required because the GeoLite2-ASN database itself carries **no** country information.
+- [RIPE RISwhois](https://www.ris.ripe.net/dumps/) provides the IPv4 and IPv6 origin tables.
+- [NRO delegated statistics](https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats) - the combined RIR (ARIN/RIPE/APNIC/LACNIC/AFRINIC) registry that maps every allocated/assigned ASN **and IPv4/IPv6 block** to the country it is registered/delegated to.
 
 ## Output Formats
 
@@ -51,7 +51,16 @@ asn.dat:ORGS-KZ
 
 The generator creates an ORGS group for every two-letter country or region code with eligible IP blocks in NRO, except unknown code `ZZ`. Regional groups such as `ORGS-EU` and `ORGS-AP` contain only blocks recorded under that exact code. They do not combine national groups.
 
-The generator makes up to five attempts to load NRO data, waiting 10, 20, 40 and 80 seconds between attempts. Both AS and ORGS groups must be nonempty for RU, BY and KZ. If validation or download still fails, the build exits before publication.
+Each of the two RIS dumps and the NRO file is required. Each source gets up to five attempts with delays of 10, 20, 40 and 80 seconds. HTTP errors, read failures, corrupt gzip streams, empty route tables and NRO record counts that disagree with the ASN, IPv4 or IPv6 summaries fail the attempt. Both AS and ORGS groups must also be nonempty for RU, BY and KZ. Exhausting retries stops the workflow before publication.
+
+## Routing and combined groups
+
+For each address, the longest observed prefix wins. A more specific route overrides its parent only within that subnet. All origins of an equally specific route share the prefix. The generator includes each numeric member of a reported AS set as a possible origin. Default routes are ignored. RIS observations can include transient announcements.
+
+- `ALL-XX` combines `AS-XX` and `ORGS-XX` for every country and region, merging overlapping and adjacent ranges. When only one group exists, it supplies the entire result. For example, `ALL-EU` uses the registry code EU. It does not aggregate member states.
+- `PRIVATE` is a broad static list in `privateNetworks` covering private, shared, loopback, link-local, documentation, benchmark, multicast, reserved and special-purpose space. It includes IPv6 outside 2000::/3 and some globally reachable special services. Review the list before using it to bypass a proxy. The tag is independent of AS and ORGS membership.
+
+The ZIP includes a lowercase text file for every tag, including `private.txt` and `all-ru.txt`.
 
 **V2Ray/Xray Configuration Example:**
 
@@ -105,12 +114,12 @@ The generator makes up to five attempts to load NRO data, waiting 10, 20, 40 and
 The latest version of the files is always available at the following links:
 
 - **asn.dat**
-    - [https://raw.githubusercontent.com/vemneyy/russia-blocked-geoip/release/asn.dat](https://raw.githubusercontent.com/vemneyy/ASN-GeoIP-Generator/release/asn.dat)
-    - [https://cdn.jsdelivr.net/gh/vemneyy/russia-blocked-geoip@release/asn.dat](https://cdn.jsdelivr.net/gh/vemneyy/ASN-GeoIP-Generator@release/asn.dat)
+    - [https://raw.githubusercontent.com/vemneyy/ASN-GeoIP-Generator/release/asn.dat](https://raw.githubusercontent.com/vemneyy/ASN-GeoIP-Generator/release/asn.dat)
+    - [https://cdn.jsdelivr.net/gh/vemneyy/ASN-GeoIP-Generator@release/asn.dat](https://cdn.jsdelivr.net/gh/vemneyy/ASN-GeoIP-Generator@release/asn.dat)
 
 - **asn-text.zip**
-    - [https://raw.githubusercontent.com/vemneyy/russia-blocked-geoip/release/asn-text.zip](https://raw.githubusercontent.com/vemneyy/ASN-GeoIP-Generator/release/asn-text.zip)
-    - [https://cdn.jsdelivr.net/gh/vemneyy/russia-blocked-geoip@release/asn-text.zip](https://cdn.jsdelivr.net/gh/vemneyy/ASN-GeoIP-Generator@release/asn-text.zip)
+    - [https://raw.githubusercontent.com/vemneyy/ASN-GeoIP-Generator/release/asn-text.zip](https://raw.githubusercontent.com/vemneyy/ASN-GeoIP-Generator/release/asn-text.zip)
+    - [https://cdn.jsdelivr.net/gh/vemneyy/ASN-GeoIP-Generator@release/asn-text.zip](https://cdn.jsdelivr.net/gh/vemneyy/ASN-GeoIP-Generator@release/asn-text.zip)
 
 ## Build
 
@@ -123,7 +132,7 @@ go build -o asn-generator ./
 
 ## Credits
 
-- [P3TERX/GeoLite.mmdb](https://github.com/P3TERX/GeoLite.mmdb) - ASN database source
+- [RIPE RIS](https://ris.ripe.net/)
 - [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip) - Database format reference
-- [MaxMind GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) - Original ASN database provider
+
 - [NRO / RIR delegated statistics](https://www.nro.net/about/rirs/statistics/) - ASN / IP block → country mapping

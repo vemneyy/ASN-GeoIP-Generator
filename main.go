@@ -6,18 +6,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/oschwald/maxminddb-golang"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/vemneyy/ASN-GeoIP-Generator/proto/geoip"
@@ -27,7 +26,6 @@ var httpClient = &http.Client{
 	Timeout: 10 * time.Minute,
 }
 
-const asnMMDBURL = "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-ASN.mmdb"
 const nroStatsURL = "https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats"
 
 // ipRange is an inclusive range of addresses of a single family.
@@ -41,18 +39,14 @@ type nroStats struct {
 	orgRanges  map[string][]ipRange // keyed by country code
 }
 
-type ASNRecord struct {
-	AutonomousSystemNumber uint `maxminddb:"autonomous_system_number"`
-}
-
 func main() {
 	if err := os.MkdirAll("output", 0755); err != nil {
 		fmt.Printf("Error creating output directory: %v\n", err)
 		os.Exit(1)
 	}
 
-	fmt.Println("Downloading ASN mmdb data from P3TERX...")
-	asnData, err := downloadAndParseMMDB()
+	fmt.Println("Downloading RIPE RIS routing tables...")
+	asnData, err := routeData()
 	if err != nil {
 		fmt.Printf("Error processing ASN data: %v\n", err)
 		os.Exit(1)
@@ -65,6 +59,8 @@ func main() {
 		fmt.Printf("Registry groups unavailable: %v\n", err)
 		os.Exit(1)
 	}
+	addUnions(groups)
+	asnData["PRIVATE"] = privateNetworks()
 	for tag, cidrs := range groups {
 		asnData[tag] = cidrs
 	}
@@ -152,92 +148,35 @@ func applyAliases(asnData map[string][]*geoip.CIDR, aliases map[string][]string)
 		}
 
 		if len(combined) > 0 {
-			asnData[aliasName] = combined
+			asnData[aliasName] = union(combined)
 			fmt.Printf("  Created alias: '%s' (merged %d ASNs, %d CIDR blocks)\n", aliasName, len(asns), len(combined))
 		}
 	}
 }
 
-func downloadAndParseMMDB() (map[string][]*geoip.CIDR, error) {
-	fmt.Printf("  Downloading %s...\n", asnMMDBURL)
-
-	resp, err := httpClient.Get(asnMMDBURL)
-	if err != nil {
-		return nil, fmt.Errorf("failed to download %s: %w", asnMMDBURL, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("failed to download %s: status %d", asnMMDBURL, resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read body: %w", err)
-	}
-
-	db, err := maxminddb.FromBytes(body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open mmdb: %w", err)
-	}
-	defer db.Close()
-
-	asnData := make(map[string][]*geoip.CIDR)
-
-	networks := db.Networks(maxminddb.SkipAliasedNetworks)
-	var record ASNRecord
-
-	for networks.Next() {
-		subnet, err := networks.Network(&record)
-		if err != nil {
-			continue
-		}
-
-		if record.AutonomousSystemNumber == 0 {
-			continue
-		}
-
-		ones, _ := subnet.Mask.Size()
-
-		ipBytes := subnet.IP
-		if v4 := subnet.IP.To4(); v4 != nil {
-			ipBytes = v4
-		}
-
-		cidr := &geoip.CIDR{
-			Ip:     ipBytes,
-			Prefix: uint32(ones),
-		}
-
-		asnKey := fmt.Sprintf("AS%d", record.AutonomousSystemNumber)
-		asnData[asnKey] = append(asnData[asnKey], cidr)
-	}
-
-	if err := networks.Err(); err != nil {
-		return nil, fmt.Errorf("error during mmdb iteration: %w", err)
-	}
-
-	return asnData, nil
-}
-
 // Retry the entire registry step so an incomplete response cannot leak into the next attempt.
 func registryGroups(asns map[string][]*geoip.CIDR, url string, sleep func(time.Duration)) (map[string][]*geoip.CIDR, error) {
+	return retrySource("NRO", sleep, func() (map[string][]*geoip.CIDR, error) { return loadGroups(asns, url) })
+}
+
+func retrySource[T any](name string, sleep func(time.Duration), load func() (T, error)) (T, error) {
 	const attempts = 5
+	var zero T
 	var err error
 	for attempt := 1; attempt <= attempts; attempt++ {
-		var groups map[string][]*geoip.CIDR
-		groups, err = loadGroups(asns, url)
+		var result T
+		result, err = load()
 		if err == nil {
-			return groups, nil
+			return result, nil
 		}
-		fmt.Printf("NRO attempt %d/%d failed: %v\n", attempt, attempts, err)
+		fmt.Printf("%s attempt %d/%d failed: %v\n", name, attempt, attempts, err)
 		if attempt < attempts {
 			delay := 10 * time.Second << (attempt - 1)
 			fmt.Printf("Retrying in %s\n", delay)
 			sleep(delay)
 		}
 	}
-	return nil, fmt.Errorf("after %d attempts: %w", attempts, err)
+	return zero, fmt.Errorf("%s after %d attempts: %w", name, attempts, err)
 }
 
 func loadGroups(asns map[string][]*geoip.CIDR, url string) (map[string][]*geoip.CIDR, error) {
@@ -279,6 +218,7 @@ func downloadNROStats(url string) (*nroStats, error) {
 		orgRanges:  make(map[string][]ipRange),
 	}
 
+	expected, actual := map[string]int{}, map[string]int{}
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
 
@@ -290,10 +230,19 @@ func downloadNROStats(url string) (*nroStats, error) {
 
 		// registry|cc|type|start|value|date|status[|opaque-id|...]
 		fields := strings.Split(line, "|")
+		if len(fields) == 6 && fields[5] == "summary" {
+			n, err := strconv.Atoi(fields[4])
+			if err != nil || n <= 0 {
+				return nil, fmt.Errorf("invalid NRO summary %q", line)
+			}
+			expected[fields[2]] = n
+			continue
+		}
 		if len(fields) < 7 {
 			continue
 		}
 
+		actual[fields[2]]++
 		status := fields[6]
 		if status != "allocated" && status != "assigned" {
 			continue
@@ -337,6 +286,11 @@ func downloadNROStats(url string) (*nroStats, error) {
 		return nil, fmt.Errorf("error reading NRO stats: %w", err)
 	}
 
+	for _, kind := range []string{"asn", "ipv4", "ipv6"} {
+		if expected[kind] == 0 || actual[kind] != expected[kind] {
+			return nil, fmt.Errorf("incomplete NRO %s: got %d records, expected %d", kind, actual[kind], expected[kind])
+		}
+	}
 	if len(stats.asnCountry) == 0 {
 		return nil, fmt.Errorf("parsed 0 ASN-to-country records (unexpected format?)")
 	}
@@ -536,7 +490,6 @@ func generateTextFilesZip(data map[string][]*geoip.CIDR, outputPath string) erro
 	defer zipFile.Close()
 
 	zipWriter := zip.NewWriter(zipFile)
-	defer zipWriter.Close()
 
 	keys := make([]string, 0, len(data))
 	for k := range data {
@@ -555,7 +508,10 @@ func generateTextFilesZip(data map[string][]*geoip.CIDR, outputPath string) erro
 		}
 
 		for _, cidr := range cidrs {
-			ip := net.IP(cidr.Ip)
+			ip, ok := netip.AddrFromSlice(cidr.Ip)
+			if !ok {
+				return fmt.Errorf("invalid IP in %s", name)
+			}
 			line := fmt.Sprintf("%s/%d\n", ip.String(), cidr.Prefix)
 			if _, err := writer.Write([]byte(line)); err != nil {
 				return err
@@ -563,5 +519,5 @@ func generateTextFilesZip(data map[string][]*geoip.CIDR, outputPath string) erro
 		}
 	}
 
-	return nil
+	return zipWriter.Close()
 }

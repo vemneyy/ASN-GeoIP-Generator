@@ -35,15 +35,9 @@ jobs:
 
       - name: Build and run asn.dat generator
         run: |
-          go mod tidy
+          go test ./...
           go build -o asn-generator ./
           ./asn-generator
-
-      - name: Generate sha256 checksums
-        run: |
-          cd ./output || exit 1
-          sha256sum asn.dat > asn.dat.sha256sum
-          sha256sum asn-text.zip > asn-text.zip.sha256sum
 
       - name: Git push assets to "release" branch
         run: |
@@ -52,7 +46,7 @@ jobs:
           git config --local user.name "github-actions[bot]"
           git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add geoip "https://${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
-          git add -A
+          git add asn.dat asn-text.zip
           git commit -m "${{ env.RELEASE_NAME }}"
           git push -f -u geoip release
 
@@ -71,27 +65,11 @@ jobs:
           release_name: ${{ env.RELEASE_NAME }}
           tag: ${{ env.TAG_NAME }}
 
-      - name: Upload asn.dat.sha256sum to GitHub release
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: ./output/asn.dat.sha256sum
-          release_name: ${{ env.RELEASE_NAME }}
-          tag: ${{ env.TAG_NAME }}
-
       - name: Upload asn-text.zip to GitHub release
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file: ./output/asn-text.zip
-          release_name: ${{ env.RELEASE_NAME }}
-          tag: ${{ env.TAG_NAME }}
-
-      - name: Upload asn-text.zip.sha256sum to GitHub release
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: ./output/asn-text.zip.sha256sum
           release_name: ${{ env.RELEASE_NAME }}
           tag: ${{ env.TAG_NAME }}
 

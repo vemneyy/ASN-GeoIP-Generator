@@ -12,7 +12,10 @@ import (
 	"github.com/vemneyy/ASN-GeoIP-Generator/proto/geoip"
 )
 
-const registry = `ripencc|RU|asn|1|1|20260101|allocated
+const registry = `nro|*|asn|*|3|summary
+nro|*|ipv4|*|3|summary
+nro|*|ipv6|*|4|summary
+ripencc|RU|asn|1|1|20260101|allocated
 ripencc|BY|asn|2|1|20260101|allocated
 ripencc|KZ|asn|3|1|20260101|allocated
 ripencc|RU|ipv4|192.0.2.0|256|20260101|allocated
@@ -28,6 +31,7 @@ func TestRegistryGroups(t *testing.T) {
 	asns := map[string][]*geoip.CIDR{"AS1": {{}}, "AS2": {{}}, "AS3": {{}}}
 	for _, tc := range []struct{ name, body, missing string }{
 		{"success", registry, ""},
+		{"truncated", strings.Replace(registry, "|4|summary", "|5|summary", 1), "incomplete NRO ipv6"},
 		{"no country", strings.Replace(registry, "RU|asn", "US|asn", 1), "AS-RU"},
 		{"no organisation", strings.Replace(registry, "RU|ipv4", "US|ipv4", 1), "ORGS-RU"},
 	} {
@@ -63,6 +67,20 @@ func TestRegistryGroups(t *testing.T) {
 			}
 			if _, ok := groups["ORGS-ZZ"]; ok {
 				t.Error("included unknown region")
+			}
+		})
+	}
+}
+
+func TestPersistentRIPEFailure(t *testing.T) {
+	for _, status := range []int{404, 429, 500, 503} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+			defer srv.Close()
+			waits := 0
+			groups, err := registryGroups(nil, srv.URL, func(time.Duration) { waits++ })
+			if groups != nil || err == nil || waits != 4 || !strings.Contains(err.Error(), fmt.Sprintf("status %d", status)) {
+				t.Fatalf("waits %d, error %v", waits, err)
 			}
 		})
 	}
