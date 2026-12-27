@@ -60,3 +60,39 @@ country: NL
 		}
 	}
 }
+
+func TestOverlappingAPNICAssignments(t *testing.T) {
+	const dump = `inetnum: 8.208.0.0 - 8.223.255.255
+country: SG
+
+inetnum: 8.209.0.0 - 8.209.31.255
+country: RU
+
+inetnum: 8.209.31.250 - 8.209.32.3
+country: CN
+`
+	rows, err := parseAssignments(strings.NewReader(dump), "inetnum")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var builder netipx.IPSetBuilder
+	builder.AddPrefix(netip.MustParsePrefix("8.208.0.0/12"))
+	scope, err := builder.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups, err := resolveAssignments(rows, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for addr, country := range map[string]string{
+		"8.209.0.0": "RU", "8.209.31.249": "RU", "8.209.31.250": "CN",
+		"8.209.32.3": "CN", "8.209.32.4": "SG",
+	} {
+		for code, group := range groups {
+			if (matches(group, addr) > 0) != (code == country) {
+				t.Errorf("%s country mismatch in %s, want %s", addr, code, country)
+			}
+		}
+	}
+}
