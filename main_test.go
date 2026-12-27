@@ -18,10 +18,10 @@ nro|*|ipv6|*|4|summary
 ripencc|RU|asn|1|1|20260101|allocated
 ripencc|BY|asn|2|1|20260101|allocated
 ripencc|KZ|asn|3|1|20260101|allocated
-ripencc|RU|ipv4|192.0.2.0|256|20260101|allocated
-ripencc|BY|ipv4|198.51.100.0|256|20260101|allocated
-ripencc|KZ|ipv4|203.0.113.0|256|20260101|allocated
-ripencc|EU|ipv6|2001:db8::|48|20260101|assigned
+arin|RU|ipv4|192.0.2.0|256|20260101|allocated
+arin|BY|ipv4|198.51.100.0|256|20260101|allocated
+arin|KZ|ipv4|203.0.113.0|256|20260101|allocated
+arin|EU|ipv6|2001:db8::|48|20260101|assigned
 apnic|AP|ipv6|2001:db8:1::|48|20260101|assigned
 arin|US|ipv6|2001:db8:2::|48|20260101|assigned
 arin|ZZ|ipv6|2001:db8:3::|48|20260101|assigned

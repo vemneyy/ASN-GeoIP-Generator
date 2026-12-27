@@ -35,6 +35,7 @@ type ipRange struct {
 }
 
 type nroStats struct {
+	ripeRanges []ipRange
 	asnCountry map[uint32]string
 	orgRanges  map[string][]ipRange // keyed by country code
 }
@@ -206,6 +207,9 @@ func loadGroups(asns map[string][]*geoip.CIDR, url string) (map[string][]*geoip.
 	for cc, ranges := range stats.orgRanges {
 		groups["ORGS-"+cc] = rangesToCIDRs(ranges)
 	}
+	if err := addRIPE(groups, stats.ripeRanges); err != nil {
+		return nil, err
+	}
 	// Preserve coverage for the three countries supported by earlier releases.
 	for _, cc := range []string{"RU", "BY", "KZ"} {
 		for _, prefix := range []string{"AS-", "ORGS-"} {
@@ -214,7 +218,7 @@ func loadGroups(asns map[string][]*geoip.CIDR, url string) (map[string][]*geoip.
 			}
 		}
 	}
-	fmt.Printf("Built %d AS groups and %d ORGS groups\n", countries, len(stats.orgRanges))
+	fmt.Printf("Built %d AS groups and %d ORGS groups\n", countries, len(groups)-countries)
 	return groups, nil
 }
 
@@ -293,6 +297,10 @@ func downloadNROStats(url string) (*nroStats, error) {
 		case "ipv4", "ipv6":
 			r, ok := parseDelegatedRange(fields[2], fields[3], fields[4])
 			if !ok {
+				continue
+			}
+			if fields[0] == "ripencc" {
+				stats.ripeRanges = append(stats.ripeRanges, r)
 				continue
 			}
 			stats.orgRanges[cc] = append(stats.orgRanges[cc], r)
