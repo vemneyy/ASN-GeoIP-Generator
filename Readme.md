@@ -48,7 +48,7 @@ asn.dat:AS-DE
 
 ## Using Registration Groups (ORGS-XX)
 
-The generator uses NRO to identify allocated and assigned address space. Within RIPE NCC space, the narrowest matching [RIPE Database inetnum or inet6num object](https://ftp.ripe.net/ripe/dbase/split/) determines the country. A more specific assignment replaces the parent country only inside its own range. Missing, unknown or conflicting country codes on that object leave the range unclassified. For other registries the generator uses NRO delegation codes.
+The generator uses NRO to identify allocated and assigned address space. Within RIPE NCC, APNIC and AFRINIC space, the narrowest matching [RIPE Database inetnum or inet6num object](https://ftp.ripe.net/ripe/dbase/split/) determines the country. A more specific assignment replaces the parent country only inside its own range. Missing, unknown or conflicting country codes on that object leave the range unclassified. For ARIN and LACNIC the generator uses NRO delegation codes.
 
 ```
 asn.dat:ORGS-RU
@@ -60,7 +60,7 @@ The registration code does not establish physical location or legal ownership. F
 
 The generator creates an ORGS group for every two-letter country or region code with eligible IP blocks, except unknown code `ZZ`. Regional groups such as `ORGS-EU` and `ORGS-AP` contain only blocks recorded under that exact code. They do not combine national groups.
 
-The build requires both RIS dumps, NRO statistics and the RIPE inetnum and inet6num dumps. Each source gets up to five attempts with delays of 10, 20, 40 and 80 seconds. HTTP errors, read failures, corrupt gzip streams, empty route tables and NRO record counts that disagree with the ASN, IPv4 or IPv6 summaries fail the attempt. Both AS and ORGS groups must also be nonempty for RU, BY and KZ. Exhausting retries stops the workflow before publication.
+The build requires both RIS dumps, NRO statistics and the public RIPE NCC, APNIC and AFRINIC WHOIS dumps. Each source gets up to five attempts with delays of 10, 20, 40 and 80 seconds. HTTP errors, read failures, corrupt gzip streams, empty route tables and NRO record counts that disagree with the ASN, IPv4 or IPv6 summaries fail the attempt. Both AS and ORGS groups must also be nonempty for RU, BY and KZ. Exhausting retries stops the workflow before publication.
 
 ## Routing and combined groups
 

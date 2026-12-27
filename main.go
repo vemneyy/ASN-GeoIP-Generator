@@ -35,9 +35,11 @@ type ipRange struct {
 }
 
 type nroStats struct {
-	ripeRanges []ipRange
-	asnCountry map[uint32]string
-	orgRanges  map[string][]ipRange // keyed by country code
+	ripeRanges    []ipRange
+	apnicRanges   []ipRange
+	afrinicRanges []ipRange
+	asnCountry    map[uint32]string
+	orgRanges     map[string][]ipRange // keyed by country code
 }
 
 func main() {
@@ -207,7 +209,13 @@ func loadGroups(asns map[string][]*geoip.CIDR, url string) (map[string][]*geoip.
 	for cc, ranges := range stats.orgRanges {
 		groups["ORGS-"+cc] = rangesToCIDRs(ranges)
 	}
-	if err := addRIPE(groups, stats.ripeRanges); err != nil {
+	if err := addAssignments(groups, stats.ripeRanges, ripeBase); err != nil {
+		return nil, err
+	}
+	if err := addAssignments(groups, stats.apnicRanges, "https://ftp.apnic.net/apnic/whois/apnic.db."); err != nil {
+		return nil, err
+	}
+	if err := addAssignments(groups, stats.afrinicRanges, afrinicDump); err != nil {
 		return nil, err
 	}
 	// Preserve coverage for the three countries supported by earlier releases.
@@ -301,6 +309,14 @@ func downloadNROStats(url string) (*nroStats, error) {
 			}
 			if fields[0] == "ripencc" {
 				stats.ripeRanges = append(stats.ripeRanges, r)
+				continue
+			}
+			if fields[0] == "apnic" {
+				stats.apnicRanges = append(stats.apnicRanges, r)
+				continue
+			}
+			if fields[0] == "afrinic" {
+				stats.afrinicRanges = append(stats.afrinicRanges, r)
 				continue
 			}
 			stats.orgRanges[cc] = append(stats.orgRanges[cc], r)

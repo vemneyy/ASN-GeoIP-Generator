@@ -17,13 +17,18 @@ import (
 
 const ripeBase = "https://ftp.ripe.net/ripe/dbase/split/ripe.db."
 
+const afrinicDump = "https://ftp.afrinic.net/pub/dbase/afrinic.db.gz"
+
 type assignment struct {
 	lo, hi netip.Addr
 	cc     string
 }
 
-func downloadAssignments(kind string) ([]assignment, error) {
-	url := ripeBase + kind + ".gz"
+func downloadAssignments(base, kind string) ([]assignment, error) {
+	url := base + kind + ".gz"
+	if base == afrinicDump {
+		url = base
+	}
 	fmt.Println("  Downloading", url)
 	resp, err := httpClient.Get(url)
 	if err != nil {
@@ -129,7 +134,10 @@ func resolveAssignments(rows []assignment, scope *netipx.IPSet) (map[string][]*g
 		if len(stack) > 0 {
 			parent := &stack[len(stack)-1]
 			if parent.hi.Less(r.hi) {
-				return nil, fmt.Errorf("crossing RIPE assignments at %s", r.lo)
+				if r.lo.Is4() {
+					return resolveIPv4Overlaps(rows, scope)
+				}
+				return nil, fmt.Errorf("crossing IPv6 assignments at %s", r.lo)
 			}
 			emit(parent.cc, parent.lo, r.lo.Prev())
 			parent.lo = r.hi.Next()
@@ -139,6 +147,10 @@ func resolveAssignments(rows []assignment, scope *netipx.IPSet) (map[string][]*g
 	for _, r := range stack {
 		emit(r.cc, r.lo, r.hi)
 	}
+	return scopedAssignments(sets, scope)
+}
+
+func scopedAssignments(sets map[string]*netipx.IPSetBuilder, scope *netipx.IPSet) (map[string][]*geoip.CIDR, error) {
 	result := map[string][]*geoip.CIDR{}
 	for cc, b := range sets {
 		b.Intersect(scope)
@@ -151,7 +163,7 @@ func resolveAssignments(rows []assignment, scope *netipx.IPSet) (map[string][]*g
 		}
 	}
 	if len(result) == 0 {
-		return nil, fmt.Errorf("no matching RIPE assignments")
+		return nil, fmt.Errorf("no matching registry assignments")
 	}
 	return result, nil
 }
@@ -161,7 +173,7 @@ func rangeAddr(n *big.Int, bits int) netip.Addr {
 	return a
 }
 
-func addRIPE(groups map[string][]*geoip.CIDR, ranges []ipRange) error {
+func addAssignments(groups map[string][]*geoip.CIDR, ranges []ipRange, base string) error {
 	for _, kind := range []string{"inetnum", "inet6num"} {
 		var scope netipx.IPSetBuilder
 		for _, r := range ranges {
@@ -177,7 +189,7 @@ func addRIPE(groups map[string][]*geoip.CIDR, ranges []ipRange) error {
 		if len(allowed.Ranges()) == 0 {
 			continue
 		}
-		rows, err := downloadAssignments(kind)
+		rows, err := downloadAssignments(base, kind)
 		if err != nil {
 			return err
 		}
