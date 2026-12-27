@@ -1,6 +1,6 @@
 # ASN GeoIP Generator
 
-The generator builds IPv4 and IPv6 routing groups for Xray and V2Ray from RIPE RIS and NRO.
+The generator builds IPv4 and IPv6 routing groups for Xray and V2Ray from RIPE RIS, the RIPE Database and NRO.
 
 ## Data Source
 
@@ -48,7 +48,7 @@ asn.dat:AS-DE
 
 ## Using Registration Groups (ORGS-XX)
 
-`ORGS-XX` contains every IPv4/IPv6 block that a Regional Internet Registry has **allocated/assigned to an organisation registered in that country**, taken directly from the NRO delegated statistics (all five RIRs). Unlike `AS-XX`, it does not depend on which ASN announces the network. Overlapping and adjacent blocks are merged; IPv4 ranges whose size is not a power of two are split into the minimal set of CIDRs.
+The generator uses NRO to identify allocated and assigned address space. Within RIPE NCC space, the narrowest matching [RIPE Database inetnum or inet6num object](https://ftp.ripe.net/ripe/dbase/split/) determines the country. A more specific assignment replaces the parent country only inside its own range. Missing, unknown or conflicting country codes on that object leave the range unclassified. For other registries the generator uses NRO delegation codes.
 
 ```
 asn.dat:ORGS-RU
@@ -56,11 +56,11 @@ asn.dat:ORGS-BY
 asn.dat:ORGS-KZ
 ```
 
-> Note: the country code is the one in the registration data, not the physical location. A network registered to RU may be used abroad and vice versa. Only blocks issued by the registry itself are included; smaller sub-assignments made by LIRs to their customers are not listed separately (they are covered by the parent block).
+The registration code does not establish physical location or legal ownership. For example, if a /24 has code NL within a RU /22, it belongs to `ORGS-NL` and is excluded from `ORGS-RU`. It can still appear in `ALL-RU` through `AS-RU`.
 
-The generator creates an ORGS group for every two-letter country or region code with eligible IP blocks in NRO, except unknown code `ZZ`. Regional groups such as `ORGS-EU` and `ORGS-AP` contain only blocks recorded under that exact code. They do not combine national groups.
+The generator creates an ORGS group for every two-letter country or region code with eligible IP blocks, except unknown code `ZZ`. Regional groups such as `ORGS-EU` and `ORGS-AP` contain only blocks recorded under that exact code. They do not combine national groups.
 
-Each of the two RIS dumps and the NRO file is required. Each source gets up to five attempts with delays of 10, 20, 40 and 80 seconds. HTTP errors, read failures, corrupt gzip streams, empty route tables and NRO record counts that disagree with the ASN, IPv4 or IPv6 summaries fail the attempt. Both AS and ORGS groups must also be nonempty for RU, BY and KZ. Exhausting retries stops the workflow before publication.
+The build requires both RIS dumps, NRO statistics and the RIPE inetnum and inet6num dumps. Each source gets up to five attempts with delays of 10, 20, 40 and 80 seconds. HTTP errors, read failures, corrupt gzip streams, empty route tables and NRO record counts that disagree with the ASN, IPv4 or IPv6 summaries fail the attempt. Both AS and ORGS groups must also be nonempty for RU, BY and KZ. Exhausting retries stops the workflow before publication.
 
 ## Routing and combined groups
 
