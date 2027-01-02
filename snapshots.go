@@ -13,6 +13,8 @@ import (
 
 const maxSnapshotAge = 14 * 24 * time.Hour
 
+var errUnusableSnapshot = errors.New("no usable source snapshot")
+
 // A snapshot is replaced only after the entire response passes the source parser.
 func sourceSnapshot[T any](url string, sleep func(time.Duration), parse func(io.Reader) (T, error)) (T, error) {
 	dir := os.Getenv("ASN_SNAPSHOT_DIR")
@@ -70,7 +72,10 @@ func sourceSnapshot[T any](url string, sleep func(time.Duration), parse func(io.
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return zero, errors.Join(freshErr, fmt.Errorf("snapshot unavailable: %w", err))
+		if errors.Is(err, os.ErrNotExist) {
+			return zero, errors.Join(freshErr, errUnusableSnapshot, err)
+		}
+		return zero, errors.Join(freshErr, err)
 	}
 	defer file.Close()
 	info, err := file.Stat()
@@ -79,11 +84,11 @@ func sourceSnapshot[T any](url string, sleep func(time.Duration), parse func(io.
 	}
 	age := time.Since(info.ModTime())
 	if age < 0 || age > maxSnapshotAge {
-		return zero, errors.Join(freshErr, fmt.Errorf("snapshot outside freshness window: %s", info.ModTime()))
+		return zero, errors.Join(freshErr, errUnusableSnapshot, fmt.Errorf("snapshot outside freshness window: %s", info.ModTime()))
 	}
 	parsed, err := parse(file)
 	if err != nil {
-		return zero, errors.Join(freshErr, fmt.Errorf("snapshot validation: %w", err))
+		return zero, errors.Join(freshErr, errUnusableSnapshot, fmt.Errorf("snapshot validation: %w", err))
 	}
 	reportSource(url, "fallback", info.ModTime())
 	return parsed, nil
@@ -91,6 +96,10 @@ func sourceSnapshot[T any](url string, sleep func(time.Duration), parse func(io.
 
 func reportSource(url, status string, timestamp time.Time) {
 	line := fmt.Sprintf("Source %s: %s (%s)", status, url, timestamp.UTC().Format(time.RFC3339))
+	reportSourceLine(line)
+}
+
+func reportSourceLine(line string) {
 	fmt.Println(line)
 	if path := os.Getenv("GITHUB_STEP_SUMMARY"); path != "" {
 		if file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0644); err == nil {
