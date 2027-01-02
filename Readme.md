@@ -60,13 +60,14 @@ The registration code does not establish physical location or legal ownership. F
 
 The generator creates an ORGS group for every two-letter country or region code with eligible IP blocks, except unknown code `ZZ`. Regional groups such as `ORGS-EU` and `ORGS-AP` contain only blocks recorded under that exact code. They do not combine national groups.
 
-The build requires both RIS dumps, NRO statistics and the public RIPE NCC, APNIC and AFRINIC WHOIS dumps. Each source gets up to five attempts with delays of 10, 20, 40 and 80 seconds. HTTP errors, read failures, corrupt gzip streams, empty route tables and NRO record counts that disagree with the ASN, IPv4 or IPv6 summaries fail the attempt. Both AS and ORGS groups must also be nonempty for RU, BY and KZ. Exhausting retries stops the workflow before publication.
+The build requires both RIS dumps, NRO statistics and the public RIPE NCC, APNIC and AFRINIC WHOIS dumps. Each source gets up to five attempts with delays of 10, 20, 40 and 80 seconds. HTTP errors, read failures, corrupt gzip streams, empty route tables and NRO record counts that disagree with the ASN, IPv4 or IPv6 summaries fail the attempt. Both AS and ORGS groups must also be nonempty for RU, BY and KZ. After retries, the generator can use the last validated copy of the specific failed source for up to 14 days. Source snapshots are stored in `.source-snapshots` by default, configurable via `ASN_SNAPSHOT_DIR`. The workflow restores and saves them through GitHub Actions Cache, including valid downloads from runs that fail later. The build summary identifies fresh and fallback sources. If no valid snapshot is available, publication stops and the previous release stays available. A cold or evicted cache needs a successful download from each source to establish a backup.
 
 ## Routing and combined groups
 
 For each address, the longest observed prefix wins. A more specific route overrides its parent only within that subnet. All origins of an equally specific route share the prefix. The generator includes each numeric member of a reported AS set as a possible origin. Default routes are ignored. RIS observations can include transient announcements.
 
 - `ALL-XX` combines `AS-XX` and `ORGS-XX` for every country and region, merging overlapping and adjacent ranges. When only one group exists, it supplies the entire result. For example, `ALL-EU` uses the registry code EU. It does not aggregate member states.
+- `ALL-CIS` combines `ALL-AM`, `ALL-AZ`, `ALL-BY`, `ALL-KZ`, `ALL-KG`, `ALL-MD`, `ALL-RU`, `ALL-TJ`, `ALL-TM`, and `ALL-UZ`. The routing group includes Moldova and associate participant Turkmenistan.
 - `PRIVATE` is a broad static list in `privateNetworks` covering private, shared, loopback, link-local, documentation, benchmark, multicast, reserved and special-purpose space. It includes IPv6 outside 2000::/3 and some globally reachable special services. Review the list before using it to bypass a proxy. The tag is independent of AS and ORGS membership.
 
 The ZIP includes a lowercase text file for every tag, including `private.txt` and `all-ru.txt`.

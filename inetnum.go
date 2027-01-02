@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/vemneyy/ASN-GeoIP-Generator/proto/geoip"
 	"go4.org/netipx"
@@ -22,28 +23,6 @@ const afrinicDump = "https://ftp.afrinic.net/pub/dbase/afrinic.db.gz"
 type assignment struct {
 	lo, hi netip.Addr
 	cc     string
-}
-
-func downloadAssignments(base, kind string) ([]assignment, error) {
-	url := base + kind + ".gz"
-	if base == afrinicDump {
-		url = base
-	}
-	fmt.Println("  Downloading", url)
-	resp, err := httpClient.Get(url)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("%s: %s", url, resp.Status)
-	}
-	gz, err := gzip.NewReader(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	defer gz.Close()
-	return parseAssignments(gz, kind)
 }
 
 func parseAssignments(r io.Reader, kind string) ([]assignment, error) {
@@ -173,7 +152,10 @@ func rangeAddr(n *big.Int, bits int) netip.Addr {
 	return a
 }
 
-func addAssignments(groups map[string][]*geoip.CIDR, ranges []ipRange, base string) error {
+func addAssignments(groups map[string][]*geoip.CIDR, ranges []ipRange, base string, sleep func(time.Duration)) error {
+	kindsByURL := map[string][]string{}
+	scopes := map[string]*netipx.IPSet{}
+	var urls []string
 	for _, kind := range []string{"inetnum", "inet6num"} {
 		var scope netipx.IPSetBuilder
 		for _, r := range ranges {
@@ -189,19 +171,55 @@ func addAssignments(groups map[string][]*geoip.CIDR, ranges []ipRange, base stri
 		if len(allowed.Ranges()) == 0 {
 			continue
 		}
-		rows, err := downloadAssignments(base, kind)
+		url := base + kind + ".gz"
+		if base == afrinicDump {
+			url = base
+		}
+		if len(kindsByURL[url]) == 0 {
+			urls = append(urls, url)
+		}
+		kindsByURL[url] = append(kindsByURL[url], kind)
+		scopes[kind] = allowed
+	}
+	for _, url := range urls {
+		countries, err := sourceSnapshot(url, sleep, func(r io.Reader) (map[string][]*geoip.CIDR, error) {
+			combined := map[string][]*geoip.CIDR{}
+			for i, kind := range kindsByURL[url] {
+				if i > 0 {
+					if _, err := r.(io.Seeker).Seek(0, io.SeekStart); err != nil {
+						return nil, err
+					}
+				}
+				byCountry, err := resolveAssignmentDump(r, kind, scopes[kind])
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", kind, err)
+				}
+				for cc, list := range byCountry {
+					combined[cc] = append(combined[cc], list...)
+				}
+			}
+			return combined, nil
+		})
 		if err != nil {
 			return err
 		}
-		byCountry, err := resolveAssignments(rows, allowed)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("  %s: %d objects, %d codes\n", kind, len(rows), len(byCountry))
-		for cc, list := range byCountry {
+		for cc, list := range countries {
 			tag := "ORGS-" + cc
 			groups[tag] = union(groups[tag], list)
 		}
 	}
 	return nil
+}
+
+func resolveAssignmentDump(r io.Reader, kind string, scope *netipx.IPSet) (map[string][]*geoip.CIDR, error) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, err
+	}
+	defer gz.Close()
+	rows, err := parseAssignments(gz, kind)
+	if err != nil {
+		return nil, err
+	}
+	return resolveAssignments(rows, scope)
 }

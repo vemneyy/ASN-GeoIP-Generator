@@ -59,26 +59,20 @@ func readRoutes(r io.Reader, version int) ([]route, error) {
 
 func downloadRoutes(version int) ([]route, error) {
 	url := fmt.Sprintf("https://www.ris.ripe.net/dumps/riswhoisdump.IPv%d.gz", version)
-	resp, err := httpClient.Get(url)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("%s: %s", url, resp.Status)
-	}
-	gz, err := gzip.NewReader(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	defer gz.Close()
-	return readRoutes(gz, version)
+	return sourceSnapshot(url, time.Sleep, func(r io.Reader) ([]route, error) {
+		gz, err := gzip.NewReader(r)
+		if err != nil {
+			return nil, err
+		}
+		defer gz.Close()
+		return readRoutes(gz, version)
+	})
 }
 
 func routeData() (map[string][]*geoip.CIDR, error) {
 	data := make(map[string][]*geoip.CIDR)
 	for _, v := range []int{4, 6} {
-		rows, err := retrySource(fmt.Sprintf("RIPE RIS IPv%d", v), time.Sleep, func() ([]route, error) { return downloadRoutes(v) })
+		rows, err := downloadRoutes(v)
 		if err != nil {
 			return nil, err
 		}
@@ -177,6 +171,15 @@ func addUnions(groups map[string][]*geoip.CIDR) {
 	for cc := range codes {
 		groups["ALL-"+cc] = union(groups["AS-"+cc], groups["ORGS-"+cc])
 	}
+	// CIS includes participating states and associate member Turkmenistan.
+	var cis [][]*geoip.CIDR
+	for _, cc := range []string{"AM", "AZ", "BY", "KZ", "KG", "MD", "RU", "TJ", "TM", "UZ"} {
+		cis = append(cis, groups["ALL-"+cc])
+	}
+	if combined := union(cis...); len(combined) > 0 {
+		groups["ALL-CIS"] = combined
+	}
+
 }
 
 // Broad special-use policy, including multicast and reserved IPv6 space
