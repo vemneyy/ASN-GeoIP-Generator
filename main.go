@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"math/big"
 	"net"
@@ -147,7 +148,7 @@ func applyAliases(asnData map[string][]*geoip.CIDR, aliases map[string][]string)
 			if asnKey == "AWS:CLOUDFRONT" {
 				if cloudfront == nil {
 					var err error
-					cloudfront, err = retrySource("AWS CloudFront", time.Sleep, downloadCloudFront)
+					cloudfront, err = downloadCloudFront()
 					if err != nil {
 						return err
 					}
@@ -174,9 +175,8 @@ func applyAliases(asnData map[string][]*geoip.CIDR, aliases map[string][]string)
 	return nil
 }
 
-// Retry the entire registry step so an incomplete response cannot leak into the next attempt.
 func registryGroups(asns map[string][]*geoip.CIDR, url string, sleep func(time.Duration)) (map[string][]*geoip.CIDR, error) {
-	return retrySource("NRO", sleep, func() (map[string][]*geoip.CIDR, error) { return loadGroups(asns, url) })
+	return loadGroups(asns, url, sleep)
 }
 
 func retrySource[T any](name string, sleep func(time.Duration), load func() (T, error)) (T, error) {
@@ -199,8 +199,8 @@ func retrySource[T any](name string, sleep func(time.Duration), load func() (T, 
 	return zero, fmt.Errorf("%s after %d attempts: %w", name, attempts, err)
 }
 
-func loadGroups(asns map[string][]*geoip.CIDR, url string) (map[string][]*geoip.CIDR, error) {
-	stats, err := downloadNROStats(url)
+func loadGroups(asns map[string][]*geoip.CIDR, url string, sleep func(time.Duration)) (map[string][]*geoip.CIDR, error) {
+	stats, err := sourceSnapshot(url, sleep, parseNROStats)
 	if err != nil {
 		return nil, err
 	}
@@ -209,13 +209,13 @@ func loadGroups(asns map[string][]*geoip.CIDR, url string) (map[string][]*geoip.
 	for cc, ranges := range stats.orgRanges {
 		groups["ORGS-"+cc] = rangesToCIDRs(ranges)
 	}
-	if err := addAssignments(groups, stats.ripeRanges, ripeBase); err != nil {
+	if err := addAssignments(groups, stats.ripeRanges, ripeBase, sleep); err != nil {
 		return nil, err
 	}
-	if err := addAssignments(groups, stats.apnicRanges, "https://ftp.apnic.net/apnic/whois/apnic.db."); err != nil {
+	if err := addAssignments(groups, stats.apnicRanges, "https://ftp.apnic.net/apnic/whois/apnic.db.", sleep); err != nil {
 		return nil, err
 	}
-	if err := addAssignments(groups, stats.afrinicRanges, afrinicDump); err != nil {
+	if err := addAssignments(groups, stats.afrinicRanges, afrinicDump, sleep); err != nil {
 		return nil, err
 	}
 	// Preserve coverage for the three countries supported by earlier releases.
@@ -230,25 +230,14 @@ func loadGroups(asns map[string][]*geoip.CIDR, url string) (map[string][]*geoip.
 	return groups, nil
 }
 
-func downloadNROStats(url string) (*nroStats, error) {
-	fmt.Printf("  Downloading %s...\n", url)
-	resp, err := httpClient.Get(url)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("failed to download %s: status %d", url, resp.StatusCode)
-	}
-
+func parseNROStats(r io.Reader) (*nroStats, error) {
 	stats := &nroStats{
 		asnCountry: make(map[uint32]string),
 		orgRanges:  make(map[string][]ipRange),
 	}
 
 	expected, actual := map[string]int{}, map[string]int{}
-	scanner := bufio.NewScanner(resp.Body)
+	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
 
 	for scanner.Scan() {

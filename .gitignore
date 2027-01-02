@@ -27,3 +27,5 @@ go.work.sum
 
 # Output directory
 output/
+
+.source-snapshots/

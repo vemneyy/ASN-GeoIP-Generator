@@ -87,3 +87,18 @@ func TestCloudFrontServiceFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestCISUnion(t *testing.T) {
+	groups := map[string][]*geoip.CIDR{}
+	for i, cc := range []string{"AM", "AZ", "BY", "KZ", "KG", "MD", "RU", "TJ", "TM", "UZ", "UA", "GE"} {
+		a := netip.AddrFrom4([4]byte{192, 0, 2, byte(i)})
+		groups["ORGS-"+cc] = []*geoip.CIDR{cidr(netip.PrefixFrom(a, 32))}
+	}
+	addUnions(groups)
+	for i := 0; i < 12; i++ {
+		a := netip.AddrFrom4([4]byte{192, 0, 2, byte(i)})
+		if (matches(groups["ALL-CIS"], a.String()) > 0) != (i < 10) {
+			t.Errorf("wrong CIS membership for %s", a)
+		}
+	}
+}

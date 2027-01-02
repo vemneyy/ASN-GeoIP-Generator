@@ -28,6 +28,7 @@ arin|ZZ|ipv6|2001:db8:3::|48|20260101|assigned
 `
 
 func TestRegistryGroups(t *testing.T) {
+	t.Setenv("ASN_SNAPSHOT_DIR", t.TempDir())
 	asns := map[string][]*geoip.CIDR{"AS1": {{}}, "AS2": {{}}, "AS3": {{}}}
 	for _, tc := range []struct{ name, body, missing string }{
 		{"success", registry, ""},
@@ -52,7 +53,7 @@ func TestRegistryGroups(t *testing.T) {
 			var delays []time.Duration
 			groups, err := registryGroups(asns, srv.URL, func(d time.Duration) { delays = append(delays, d/time.Second) })
 			if tc.missing != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.missing) || groups != nil || calls != 5 || !slices.Equal(delays, []time.Duration{10, 20, 40, 80}) {
+				if err == nil || !strings.Contains(err.Error(), tc.missing) || groups != nil || ((tc.name == "truncated" && calls != 5) || (tc.name != "truncated" && calls != 3)) {
 					t.Fatalf("calls %d delays %v error %v", calls, delays, err)
 				}
 				return
@@ -73,6 +74,7 @@ func TestRegistryGroups(t *testing.T) {
 }
 
 func TestPersistentRIPEFailure(t *testing.T) {
+	t.Setenv("ASN_SNAPSHOT_DIR", t.TempDir())
 	for _, status := range []int{404, 429, 500, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))

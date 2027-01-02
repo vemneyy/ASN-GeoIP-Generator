@@ -5,11 +5,14 @@ on:
     - cron: "0 12 */3 * *"
   push:
     branches:
-      - main
+      - master
     paths-ignore:
       - ".gitignore"
       - "LICENSE*"
       - "*.md"
+concurrency:
+  group: asn-publish-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: write
 jobs:
@@ -33,11 +36,26 @@ jobs:
           echo "RELEASE_NAME=$(date +%Y%m%d%H%M)" >> $GITHUB_ENV
         shell: bash
 
+      - name: Restore source snapshots
+        uses: actions/cache/restore@v4
+        with:
+          path: .source-snapshots
+          key: asn-source-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: asn-source-v1-
+
       - name: Build and run asn.dat generator
         run: |
           go test ./...
           go build -o asn-generator ./
           ./asn-generator
+
+      - name: Save verified source snapshots
+        if: ${{ !cancelled() && hashFiles('.source-snapshots/*.snapshot') != '' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: .source-snapshots
+          key: asn-source-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Git push assets to "release" branch
         run: |

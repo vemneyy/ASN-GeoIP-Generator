@@ -5,20 +5,13 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"time"
 
 	"github.com/vemneyy/ASN-GeoIP-Generator/proto/geoip"
 )
 
 func downloadCloudFront() ([]*geoip.CIDR, error) {
-	resp, err := httpClient.Get("https://ip-ranges.amazonaws.com/ip-ranges.json")
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("AWS ranges: %s", resp.Status)
-	}
-	return parseCloudFront(resp.Body)
+	return sourceSnapshot("https://ip-ranges.amazonaws.com/ip-ranges.json", time.Sleep, parseCloudFront)
 }
 
 func parseCloudFront(r io.Reader) ([]*geoip.CIDR, error) {
