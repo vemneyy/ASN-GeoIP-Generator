@@ -1,10 +1,16 @@
 package main
 
 import (
+	"compress/gzip"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/vemneyy/ASN-GeoIP-Generator/proto/geoip"
 	"go4.org/netipx"
 )
 
@@ -94,5 +100,37 @@ country: CN
 				t.Errorf("%s country mismatch in %s, want %s", addr, code, country)
 			}
 		}
+	}
+}
+
+func TestWhoisSkipKeepsNROForFailedFamily(t *testing.T) {
+	t.Setenv("ASN_SNAPSHOT_DIR", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/inetnum.gz" {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		gz := gzip.NewWriter(w)
+		fmt.Fprintln(gz, "inetnum: 192.0.2.0 - 192.0.2.255\ncountry: NL")
+		gz.Close()
+	}))
+	defer srv.Close()
+
+	v4, ok := parseDelegatedRange("ipv4", "192.0.2.0", "256")
+	if !ok {
+		t.Fatal("invalid IPv4 fixture")
+	}
+	v6, ok := parseDelegatedRange("ipv6", "2001:db8::", "32")
+	if !ok {
+		t.Fatal("invalid IPv6 fixture")
+	}
+	groups := make(map[string][]*geoip.CIDR)
+	if err := addAssignments(groups, map[string][]ipRange{"RU": {v4, v6}}, srv.URL+"/", func(time.Duration) {}); err != nil {
+		t.Fatal(err)
+	}
+	if matches(groups["ORGS-NL"], "192.0.2.1") != 1 ||
+		matches(groups["ORGS-RU"], "192.0.2.1") != 0 ||
+		matches(groups["ORGS-RU"], "2001:db8::1") != 1 {
+		t.Fatal("expected WHOIS IPv4 and NRO IPv6")
 	}
 }

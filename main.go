@@ -36,11 +36,9 @@ type ipRange struct {
 }
 
 type nroStats struct {
-	ripeRanges    []ipRange
-	apnicRanges   []ipRange
-	afrinicRanges []ipRange
-	asnCountry    map[uint32]string
-	orgRanges     map[string][]ipRange // keyed by country code
+	whoisRanges map[string]map[string][]ipRange // registry -> country -> delegated ranges
+	asnCountry  map[uint32]string
+	orgRanges   map[string][]ipRange // keyed by country code
 }
 
 func main() {
@@ -209,14 +207,14 @@ func loadGroups(asns map[string][]*geoip.CIDR, url string, sleep func(time.Durat
 	for cc, ranges := range stats.orgRanges {
 		groups["ORGS-"+cc] = rangesToCIDRs(ranges)
 	}
-	if err := addAssignments(groups, stats.ripeRanges, ripeBase, sleep); err != nil {
-		return nil, err
-	}
-	if err := addAssignments(groups, stats.apnicRanges, "https://ftp.apnic.net/apnic/whois/apnic.db.", sleep); err != nil {
-		return nil, err
-	}
-	if err := addAssignments(groups, stats.afrinicRanges, afrinicDump, sleep); err != nil {
-		return nil, err
+	for _, registry := range []struct{ name, base string }{
+		{"ripencc", ripeBase},
+		{"apnic", "https://ftp.apnic.net/apnic/whois/apnic.db."},
+		{"afrinic", afrinicDump},
+	} {
+		if err := addAssignments(groups, stats.whoisRanges[registry.name], registry.base, sleep); err != nil {
+			return nil, err
+		}
 	}
 	// Preserve coverage for the three countries supported by earlier releases.
 	for _, cc := range []string{"RU", "BY", "KZ"} {
@@ -232,8 +230,9 @@ func loadGroups(asns map[string][]*geoip.CIDR, url string, sleep func(time.Durat
 
 func parseNROStats(r io.Reader) (*nroStats, error) {
 	stats := &nroStats{
-		asnCountry: make(map[uint32]string),
-		orgRanges:  make(map[string][]ipRange),
+		whoisRanges: map[string]map[string][]ipRange{"ripencc": {}, "apnic": {}, "afrinic": {}},
+		asnCountry:  make(map[uint32]string),
+		orgRanges:   make(map[string][]ipRange),
 	}
 
 	expected, actual := map[string]int{}, map[string]int{}
@@ -296,16 +295,8 @@ func parseNROStats(r io.Reader) (*nroStats, error) {
 			if !ok {
 				continue
 			}
-			if fields[0] == "ripencc" {
-				stats.ripeRanges = append(stats.ripeRanges, r)
-				continue
-			}
-			if fields[0] == "apnic" {
-				stats.apnicRanges = append(stats.apnicRanges, r)
-				continue
-			}
-			if fields[0] == "afrinic" {
-				stats.afrinicRanges = append(stats.afrinicRanges, r)
+			if ranges, ok := stats.whoisRanges[fields[0]]; ok {
+				ranges[cc] = append(ranges[cc], r)
 				continue
 			}
 			stats.orgRanges[cc] = append(stats.orgRanges[cc], r)
